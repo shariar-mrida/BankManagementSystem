@@ -5,7 +5,8 @@
 -- Group 4: Banking Account & Transaction Management System
 -- Database Name: group4_banking
 -- Exported SQL Script with Full Schema, Constraints, Sample Data,
--- Views, Stored Procedures, Functions, Triggers, and Role Grants
+-- Views (Q11), Stored Procedures (Q12), Functions (Q13), Triggers (Q14),
+-- and GRANT / User Privileges (Q15)
 -- =====================================================================
 
 DROP DATABASE IF EXISTS group4_banking;
@@ -122,7 +123,7 @@ CREATE TABLE PAYMENT (
     CONSTRAINT fk_payment_account FOREIGN KEY (AccountID) REFERENCES ACCOUNT(AccountID) ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB;
 
--- Table 9: ACCOUNT_AUDIT_LOG (Supporting Trigger Demonstration)
+-- Table 9: ACCOUNT_AUDIT_LOG (Supports balance change auditing)
 CREATE TABLE ACCOUNT_AUDIT_LOG (
     LogID INT AUTO_INCREMENT PRIMARY KEY,
     AccountID INT NOT NULL,
@@ -130,7 +131,8 @@ CREATE TABLE ACCOUNT_AUDIT_LOG (
     NewBalance DECIMAL(15,2) NOT NULL,
     ChangeAmount DECIMAL(15,2) NOT NULL,
     ChangeType VARCHAR(50) NOT NULL,
-    ChangedAt DATETIME DEFAULT CURRENT_TIMESTAMP
+    ChangedAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_audit_account FOREIGN KEY (AccountID) REFERENCES ACCOUNT(AccountID) ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB;
 
 -- =====================================================================
@@ -144,16 +146,17 @@ INSERT INTO BRANCH (BranchID, BranchName, Location, Address, PhoneNumber) VALUES
 (3, 'Dhanmondi Retail Branch', 'Dhanmondi', 'House 27, Road 4, Dhanmondi, Dhaka', '+880-2-9117890'),
 (4, 'Uttara Commercial Branch', 'Uttara', 'Sector 3, Jashimuddin Ave, Uttara, Dhaka', '+880-2-8951122');
 
--- Insert Customers
+-- Insert Customers (Customer #7 intentionally has NO account for Q11 edge-case test)
 INSERT INTO CUSTOMER (CustomerID, FirstName, LastName, Email, PhoneNumber, Address) VALUES
 (1, 'Tanvir', 'Hossain', 'tanvir.hossain@email.com', '+8801711000001', 'House 14, Road 5, Bashundhara R/A, Dhaka'),
 (2, 'Farhana', 'Rahman', 'farhana.rahman@email.com', '+8801811000002', 'Flat 4B, Sector 7, Uttara, Dhaka'),
 (3, 'Tahmid', 'Chowdhury', 'tahmid.c@email.com', '+8801911000003', 'Road 12, Banani DOHS, Dhaka'),
 (4, 'Sadia', 'Islam', 'sadia.islam@email.com', '+8801611000004', 'Block C, Lalmatia, Dhaka'),
 (5, 'Mahir', 'Kamal', 'mahir.kamal@email.com', '+8801511000005', 'Road 8, Dhanmondi, Dhaka'),
-(6, 'Nusrat', 'Jahan', 'nusrat.jahan@email.com', '+8801311000006', 'Plot 9, Mirpur DOHS, Dhaka');
+(6, 'Nusrat', 'Jahan', 'nusrat.jahan@email.com', '+8801311000006', 'Plot 9, Mirpur DOHS, Dhaka'),
+(7, 'Rafiq', 'Ahmed', 'rafiq.ahmed@email.com', '+8801711000007', 'House 22, Road 9, Baridhara, Dhaka');
 
--- Insert Accounts (Customers having multiple accounts)
+-- Insert Accounts (Includes multi-account customers, a Frozen account #8, and a Closed account #10 for Q12 test)
 INSERT INTO ACCOUNT (AccountID, AccountNumber, AccountType, Balance, OpenDate, Status, CustomerID, BranchID) VALUES
 (1, 'AC-1001-01', 'Savings', 75000.00, '2024-01-15', 'Active', 1, 1),
 (2, 'AC-1001-02', 'Checking', 120000.00, '2024-03-20', 'Active', 1, 1),
@@ -163,7 +166,8 @@ INSERT INTO ACCOUNT (AccountID, AccountNumber, AccountType, Balance, OpenDate, S
 (6, 'AC-1004-01', 'Savings', 92000.00, '2024-06-18', 'Active', 4, 3),
 (7, 'AC-1004-02', 'Checking', 3500.00, '2024-07-22', 'Active', 4, 1),
 (8, 'AC-1005-01', 'Savings', 500.00, '2024-08-05', 'Frozen', 5, 4),
-(9, 'AC-1006-01', 'Savings', 110000.00, '2024-09-10', 'Active', 6, 4);
+(9, 'AC-1006-01', 'Savings', 110000.00, '2024-09-10', 'Active', 6, 4),
+(10, 'AC-1006-02', 'Checking', 0.00, '2024-09-15', 'Closed', 6, 4);
 
 -- Insert Deposits
 INSERT INTO DEPOSIT (DepositID, AccountID, BranchID, Amount, DepositDate, PaymentMethod) VALUES
@@ -222,7 +226,9 @@ INSERT INTO PAYMENT (PaymentID, LoanID, AccountID, Amount, PaymentDate, PaymentM
 -- 3. VIEWS (Question 11 Requirement)
 -- =====================================================================
 
--- View 1: Customer Account & Branch Summary View
+-- Q11 View: Customers together with their accounts and balances.
+-- Uses LEFT JOIN so customers with NO account (e.g., Customer #7 Rafiq Ahmed)
+-- still appear to tellers with NULL account fields and 0.00 balance display.
 CREATE OR REPLACE VIEW v_CustomerAccountSummary AS
 SELECT 
     c.CustomerID,
@@ -232,28 +238,29 @@ SELECT
     a.AccountID,
     a.AccountNumber,
     a.AccountType,
-    a.Balance,
-    a.Status AS AccountStatus,
+    COALESCE(a.Balance, 0.00) AS Balance,
+    COALESCE(a.Status, 'No Account') AS AccountStatus,
     b.BranchName,
     b.Location AS BranchLocation
 FROM CUSTOMER c
-JOIN ACCOUNT a ON c.CustomerID = a.CustomerID
-JOIN BRANCH b ON a.BranchID = b.BranchID;
+LEFT JOIN ACCOUNT a ON c.CustomerID = a.CustomerID
+LEFT JOIN BRANCH b ON a.BranchID = b.BranchID;
 
--- View 2: Outstanding Loan & Repayment Status View
+-- Supporting View: Outstanding Loan & Repayment Status View (supports Q6.3, Q9, Q15)
 CREATE OR REPLACE VIEW v_OutstandingLoanReport AS
 SELECT 
     l.LoanID,
+    c.CustomerID,
     CONCAT(c.FirstName, ' ', c.LastName) AS BorrowerName,
     c.PhoneNumber,
     l.LoanType,
     l.LoanAmount,
-    COALESCE(SUM(p.Amount), 0) AS TotalPaid,
-    GREATEST(l.LoanAmount - COALESCE(SUM(p.Amount), 0), 0) AS OutstandingBalance,
+    COALESCE(SUM(p.Amount), 0.00) AS TotalPaid,
+    GREATEST(l.LoanAmount - COALESCE(SUM(p.Amount), 0.00), 0.00) AS OutstandingBalance,
     l.DueDate,
     l.LoanStatus,
     CASE 
-        WHEN l.DueDate < CURDATE() AND (l.LoanAmount - COALESCE(SUM(p.Amount), 0)) > 0 THEN 'OVERDUE'
+        WHEN l.DueDate < CURDATE() AND (l.LoanAmount - COALESCE(SUM(p.Amount), 0.00)) > 0 THEN 'OVERDUE'
         ELSE 'CURRENT'
     END AS DueStatus
 FROM LOAN l
@@ -262,12 +269,79 @@ LEFT JOIN PAYMENT p ON l.LoanID = p.LoanID
 GROUP BY l.LoanID, c.CustomerID, c.FirstName, c.LastName, c.PhoneNumber, l.LoanType, l.LoanAmount, l.DueDate, l.LoanStatus;
 
 -- =====================================================================
--- 4. STORED PROCEDURES (Question 12 Requirement)
+-- 4. STORED PROCEDURES (Question 12 Requirement + Transfer Support)
 -- =====================================================================
 
 DELIMITER $$
 
--- Procedure to securely transfer money with atomic transaction handling
+-- Q12 Stored Procedure: Atomic Deposit with Validation
+-- Inserts into DEPOSIT and updates ACCOUNT.Balance together in one transaction.
+-- Refuses non-positive amounts, unknown accounts, and non-Active (e.g. Closed/Frozen) accounts.
+DROP PROCEDURE IF EXISTS sp_MakeDeposit$$
+CREATE PROCEDURE sp_MakeDeposit(
+    IN p_AccountID INT,
+    IN p_BranchID INT,
+    IN p_Amount DECIMAL(15,2),
+    IN p_PaymentMethod VARCHAR(20)
+)
+BEGIN
+    DECLARE v_AccountStatus VARCHAR(20);
+    DECLARE v_BranchCount INT DEFAULT 0;
+
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        ROLLBACK;
+        RESIGNAL;
+    END;
+
+    -- Refuse zero or negative deposit amounts
+    IF p_Amount IS NULL OR p_Amount <= 0.00 THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Deposit refused: Amount must be greater than zero.';
+    END IF;
+
+    START TRANSACTION;
+
+    -- Lock and verify account exists and is Active
+    SELECT Status INTO v_AccountStatus
+    FROM ACCOUNT
+    WHERE AccountID = p_AccountID
+    FOR UPDATE;
+
+    IF v_AccountStatus IS NULL THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Deposit refused: Unknown account ID.';
+    END IF;
+
+    IF v_AccountStatus <> 'Active' THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Deposit refused: Account is not Active (Closed, Frozen, or Inactive).';
+    END IF;
+
+    -- Verify branch exists
+    SELECT COUNT(*) INTO v_BranchCount FROM BRANCH WHERE BranchID = p_BranchID;
+    IF v_BranchCount = 0 THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Deposit refused: Unknown branch ID.';
+    END IF;
+
+    -- Insert deposit transaction record and update account balance atomically
+    INSERT INTO DEPOSIT (AccountID, BranchID, Amount, DepositDate, PaymentMethod)
+    VALUES (p_AccountID, p_BranchID, p_Amount, NOW(), p_PaymentMethod);
+
+    UPDATE ACCOUNT
+    SET Balance = Balance + p_Amount
+    WHERE AccountID = p_AccountID;
+
+    COMMIT;
+
+    -- Return updated account state
+    SELECT AccountID, AccountNumber, Balance, Status
+    FROM ACCOUNT
+    WHERE AccountID = p_AccountID;
+END$$
+
+-- Supporting Stored Procedure (Q3 & Q4): Atomic Fund Transfer
 DROP PROCEDURE IF EXISTS sp_PerformFundTransfer$$
 CREATE PROCEDURE sp_PerformFundTransfer(
     IN p_FromAccountID INT,
@@ -281,7 +355,6 @@ proc_label: BEGIN
     DECLARE v_ReceiverStatus VARCHAR(20);
     DECLARE v_SenderBalance DECIMAL(15,2);
 
-    -- Exit handler for any unexpected SQL exception
     DECLARE EXIT HANDLER FOR SQLEXCEPTION
     BEGIN
         ROLLBACK;
@@ -289,7 +362,6 @@ proc_label: BEGIN
         SET p_StatusMessage = 'Transaction rolled back due to internal database error.';
     END;
 
-    -- Basic validation
     IF p_FromAccountID = p_ToAccountID THEN
         SET p_StatusCode = 400;
         SET p_StatusMessage = 'Error: Origin and destination accounts cannot be the same.';
@@ -304,7 +376,6 @@ proc_label: BEGIN
 
     START TRANSACTION;
 
-    -- Lock and inspect sender account
     SELECT Balance, Status INTO v_SenderBalance, v_SenderStatus
     FROM ACCOUNT WHERE AccountID = p_FromAccountID FOR UPDATE;
 
@@ -322,7 +393,6 @@ proc_label: BEGIN
         LEAVE proc_label;
     END IF;
 
-    -- Lock and inspect receiver account
     SELECT Status INTO v_ReceiverStatus
     FROM ACCOUNT WHERE AccountID = p_ToAccountID FOR UPDATE;
 
@@ -333,13 +403,9 @@ proc_label: BEGIN
         LEAVE proc_label;
     END IF;
 
-    -- Debit sender
     UPDATE ACCOUNT SET Balance = Balance - p_Amount WHERE AccountID = p_FromAccountID;
-
-    -- Credit receiver
     UPDATE ACCOUNT SET Balance = Balance + p_Amount WHERE AccountID = p_ToAccountID;
 
-    -- Record in TRANSFER table
     INSERT INTO TRANSFER (FromAccountID, ToAccountID, Amount, TransferDate, Status)
     VALUES (p_FromAccountID, p_ToAccountID, p_Amount, NOW(), 'Completed');
 
@@ -351,12 +417,35 @@ END$$
 DELIMITER ;
 
 -- =====================================================================
--- 5. FUNCTIONS (Question 13 Requirement)
+-- 5. FUNCTIONS (Question 13 Requirement + Supporting Functions)
 -- =====================================================================
 
 DELIMITER $$
 
--- Function 1: Calculate outstanding loan balance for a specific loan
+-- Q13 Function: Total withdrawn from an account in a given year and month
+-- Returns 0.00 if no withdrawals occurred (deposits are strictly excluded).
+DROP FUNCTION IF EXISTS fn_MonthlyWithdrawalTotal$$
+CREATE FUNCTION fn_MonthlyWithdrawalTotal(
+    p_AccountID INT,
+    p_Year INT,
+    p_Month INT
+)
+RETURNS DECIMAL(15,2)
+DETERMINISTIC
+READS SQL DATA
+BEGIN
+    DECLARE v_TotalWithdrawn DECIMAL(15,2);
+
+    SELECT COALESCE(SUM(Amount), 0.00) INTO v_TotalWithdrawn
+    FROM WITHDRAWAL
+    WHERE AccountID = p_AccountID
+      AND YEAR(WithdrawalDate) = p_Year
+      AND MONTH(WithdrawalDate) = p_Month;
+
+    RETURN v_TotalWithdrawn;
+END$$
+
+-- Supporting Function: Calculate outstanding loan balance for a specific loan
 DROP FUNCTION IF EXISTS fn_CalculateOutstandingLoan$$
 CREATE FUNCTION fn_CalculateOutstandingLoan(p_LoanID INT)
 RETURNS DECIMAL(15,2)
@@ -368,15 +457,14 @@ BEGIN
     DECLARE v_Outstanding DECIMAL(15,2);
 
     SELECT LoanAmount INTO v_LoanAmount FROM LOAN WHERE LoanID = p_LoanID;
-    
+
     IF v_LoanAmount IS NULL THEN
         RETURN 0.00;
     END IF;
 
     SELECT COALESCE(SUM(Amount), 0.00) INTO v_TotalPaid FROM PAYMENT WHERE LoanID = p_LoanID;
-    
+
     SET v_Outstanding = v_LoanAmount - v_TotalPaid;
-    
     IF v_Outstanding < 0 THEN
         SET v_Outstanding = 0.00;
     END IF;
@@ -384,7 +472,7 @@ BEGIN
     RETURN v_Outstanding;
 END$$
 
--- Function 2: Aggregate total deposits balance across all accounts of a customer
+-- Supporting Function: Aggregate total active balance across all accounts of a customer
 DROP FUNCTION IF EXISTS fn_GetCustomerTotalBalance$$
 CREATE FUNCTION fn_GetCustomerTotalBalance(p_CustomerID INT)
 RETURNS DECIMAL(15,2)
@@ -403,23 +491,24 @@ END$$
 DELIMITER ;
 
 -- =====================================================================
--- 6. TRIGGERS (Question 14 Requirement)
+-- 6. TRIGGERS (Question 14 Requirement + Audit Trail)
 -- =====================================================================
 
 DELIMITER $$
 
--- Trigger 1: Automatically update Account Balance after a Deposit is inserted
-DROP TRIGGER IF EXISTS trg_AfterDepositUpdateBalance$$
-CREATE TRIGGER trg_AfterDepositUpdateBalance
-AFTER INSERT ON DEPOSIT
+-- Q14 Trigger: Prevent any account balance from going below zero
+DROP TRIGGER IF EXISTS trg_PreventNegativeBalance$$
+CREATE TRIGGER trg_PreventNegativeBalance
+BEFORE UPDATE ON ACCOUNT
 FOR EACH ROW
 BEGIN
-    UPDATE ACCOUNT
-    SET Balance = Balance + NEW.Amount
-    WHERE AccountID = NEW.AccountID;
+    IF NEW.Balance < 0.00 THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Overdraw rejected: Account balance cannot go below zero.';
+    END IF;
 END$$
 
--- Trigger 2: Audit account balance changes into ACCOUNT_AUDIT_LOG
+-- Supporting Trigger: Audit account balance changes into ACCOUNT_AUDIT_LOG
 DROP TRIGGER IF EXISTS trg_AuditAccountBalanceChange$$
 CREATE TRIGGER trg_AuditAccountBalanceChange
 AFTER UPDATE ON ACCOUNT
@@ -427,18 +516,18 @@ FOR EACH ROW
 BEGIN
     IF OLD.Balance <> NEW.Balance THEN
         INSERT INTO ACCOUNT_AUDIT_LOG (
-            AccountID, 
-            OldBalance, 
-            NewBalance, 
-            ChangeAmount, 
-            ChangeType, 
+            AccountID,
+            OldBalance,
+            NewBalance,
+            ChangeAmount,
+            ChangeType,
             ChangedAt
         ) VALUES (
             NEW.AccountID,
             OLD.Balance,
             NEW.Balance,
             (NEW.Balance - OLD.Balance),
-            CASE 
+            CASE
                 WHEN NEW.Balance > OLD.Balance THEN 'CREDIT'
                 ELSE 'DEBIT'
             END,
@@ -451,37 +540,33 @@ DELIMITER ;
 
 -- =====================================================================
 -- 7. GRANT AND USER PRIVILEGES (Question 15 Requirement)
--- Note: User creation syntax for MySQL environment
+-- Roles required by Group 4: bank_teller & loan_officer
 -- =====================================================================
 
--- Ensure MySQL privilege tables are healthy (repairs any corrupted indexes in XAMPP)
-REPAIR TABLE mysql.db;
-REPAIR TABLE mysql.user;
-FLUSH PRIVILEGES;
-
--- Create bank staff roles/users
 CREATE USER IF NOT EXISTS 'bank_teller'@'localhost' IDENTIFIED BY 'TellerPass2026!';
-CREATE USER IF NOT EXISTS 'bank_manager'@'localhost' IDENTIFIED BY 'ManagerPass2026!';
-CREATE USER IF NOT EXISTS 'bank_auditor'@'localhost' IDENTIFIED BY 'AuditorPass2026!';
+CREATE USER IF NOT EXISTS 'loan_officer'@'localhost' IDENTIFIED BY 'LoanPass2026!';
 
--- Teller Privileges: View customers, accounts, branches; insert daily deposits & withdrawals
+-- Reset existing grants to ensure clean least-privilege setup
+REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'bank_teller'@'localhost';
+REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'loan_officer'@'localhost';
+
+-- Bank Teller: Can view customers/accounts/branches and record deposits/withdrawals.
+-- CANNOT read or modify LOAN or PAYMENT data.
 GRANT SELECT ON group4_banking.CUSTOMER TO 'bank_teller'@'localhost';
-GRANT SELECT ON group4_banking.ACCOUNT TO 'bank_teller'@'localhost';
+GRANT SELECT, UPDATE ON group4_banking.ACCOUNT TO 'bank_teller'@'localhost';
 GRANT SELECT ON group4_banking.BRANCH TO 'bank_teller'@'localhost';
-GRANT INSERT, SELECT ON group4_banking.DEPOSIT TO 'bank_teller'@'localhost';
-GRANT INSERT, SELECT ON group4_banking.WITHDRAWAL TO 'bank_teller'@'localhost';
+GRANT SELECT, INSERT ON group4_banking.DEPOSIT TO 'bank_teller'@'localhost';
+GRANT SELECT, INSERT ON group4_banking.WITHDRAWAL TO 'bank_teller'@'localhost';
 GRANT SELECT ON group4_banking.v_CustomerAccountSummary TO 'bank_teller'@'localhost';
+GRANT EXECUTE ON PROCEDURE group4_banking.sp_MakeDeposit TO 'bank_teller'@'localhost';
 
--- Manager Privileges: Full CRUD on operational tables and execute stored procedures
-GRANT ALL PRIVILEGES ON group4_banking.* TO 'bank_manager'@'localhost';
-
--- Auditor Privileges: Read-only access to records, views, and audit trail
-GRANT SELECT ON group4_banking.ACCOUNT_AUDIT_LOG TO 'bank_auditor'@'localhost';
-GRANT SELECT ON group4_banking.v_CustomerAccountSummary TO 'bank_auditor'@'localhost';
-GRANT SELECT ON group4_banking.v_OutstandingLoanReport TO 'bank_auditor'@'localhost';
-GRANT SELECT ON group4_banking.TRANSFER TO 'bank_auditor'@'localhost';
-GRANT SELECT ON group4_banking.LOAN TO 'bank_auditor'@'localhost';
-GRANT SELECT ON group4_banking.PAYMENT TO 'bank_auditor'@'localhost';
+-- Loan Officer: Can read/manage LOAN and PAYMENT records and view customers/branches.
+-- CANNOT delete transactions (DEPOSIT, WITHDRAWAL, TRANSFER, PAYMENT) or modify accounts.
+GRANT SELECT ON group4_banking.CUSTOMER TO 'loan_officer'@'localhost';
+GRANT SELECT ON group4_banking.BRANCH TO 'loan_officer'@'localhost';
+GRANT SELECT, INSERT, UPDATE ON group4_banking.LOAN TO 'loan_officer'@'localhost';
+GRANT SELECT, INSERT ON group4_banking.PAYMENT TO 'loan_officer'@'localhost';
+GRANT SELECT ON group4_banking.v_OutstandingLoanReport TO 'loan_officer'@'localhost';
 
 FLUSH PRIVILEGES;
 

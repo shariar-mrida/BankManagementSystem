@@ -16,21 +16,23 @@ This repository contains the complete implementation for **CSE311L Group Project
 ```
 BankManagementSystem/
 ├── database/
-│   └── group4_banking.sql       # Complete exported database SQL script
+│   ├── group4_banking.sql            # Complete exported database SQL script (Schema, Data, Q11-Q15 objects)
+│   └── all_15_questions_and_tests.sql # Standalone SQL queries & Successful/Failed tests for Q1-Q15
 ├── config/
-│   └── db.php                   # Database connection (supports Local XAMPP & Cloud ENV)
+│   └── db.php                        # Database connection (supports Local XAMPP & Cloud ENV)
 ├── includes/
-│   ├── header.php               # Shared navigation & DB status pill
-│   └── footer.php               # System footer
+│   ├── header.php                    # Shared navigation & DB status pill
+│   └── footer.php                    # System footer
 ├── public/
 │   ├── css/
-│   │   └── style.css            # Clean, database-focused banking styling
+│   │   └── style.css                 # Clean, database-focused banking styling
 │   └── js/
-│       └── app.js               # Interactive utilities
+│       └── app.js                    # Interactive utilities
 ├── api/
-│   └── index.php                # Vercel serverless entrypoint
-├── index.php                    # Banking Dashboard & live query feeds
-├── tables.php                   # Database Table Explorer (all 8 tables)
+│   └── index.php                     # Vercel serverless entrypoint
+├── index.php                         # Banking Dashboard & live query feeds
+├── queries.php                       # Organized live showcase for all 15 SQL questions (Q1-Q15)
+├── tables.php                        # Database Table Explorer (all 9 tables)
 ├── vercel.json                  # Vercel deployment configuration
 ├── .gitignore                   # Git ignore file
 └── README.md                    # Project documentation

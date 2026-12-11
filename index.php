@@ -22,6 +22,7 @@ $loanOverdueList = [];
 $amlAlerts = [];
 $unifiedTxnHistory = [];
 $largeTxns = [];
+$queryError = null;
 
 if ($pdo) {
     try {
@@ -52,8 +53,7 @@ if ($pdo) {
             WHERE l.LoanStatus IN ('Active','Defaulted')
             GROUP BY l.LoanID, c.CustomerID, c.FirstName, c.LastName, l.LoanAmount, l.DueDate
             HAVING OutstandingAmount > 0
-            ORDER BY l.DueDate
-            LIMIT 5;
+            ORDER BY l.DueDate;
         ";
         $loanOverdueList = $pdo->query($q9_sql)->fetchAll(PDO::FETCH_ASSOC);
 
@@ -113,18 +113,8 @@ if ($pdo) {
         $largeTxns = $pdo->query($q64_sql)->fetchAll(PDO::FETCH_ASSOC);
 
     } catch (Exception $e) {
-        // Fallback
+        $queryError = $e->getMessage();
     }
-} else {
-    // Demo fallback values matching database
-    $stats = [
-        'customers' => 6,
-        'accounts' => 8,
-        'total_balance' => 545000.00,
-        'total_loans' => 5000000.00,
-        'branches' => 4,
-        'transactions' => 26,
-    ];
 }
 
 require_once __DIR__ . '/includes/header.php';
@@ -137,10 +127,17 @@ require_once __DIR__ . '/includes/header.php';
             Real-time management portal powered directly by MySQL database <code>group4_banking</code>.
         </p>
     </div>
-    <div>
-        <a href="tables.php" class="btn btn-primary">Browse All Tables &rarr;</a>
+    <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+        <a href="queries.php" class="btn btn-primary">View All 15 SQL Questions &rarr;</a>
+        <a href="tables.php" class="btn btn-secondary">Browse All Tables</a>
     </div>
 </div>
+
+<?php if ($queryError): ?>
+    <div class="alert alert-danger" style="margin-bottom: 18px;">
+        <strong>Query Execution Error:</strong> <code><?php echo htmlspecialchars($queryError); ?></code>
+    </div>
+<?php endif; ?>
 
 <!-- Stats Grid -->
 <div class="stats-grid">
@@ -361,7 +358,7 @@ require_once __DIR__ . '/includes/header.php';
 <div class="card">
     <div class="card-header">
         <h3>Database Table Directory</h3>
-        <span class="badge badge-secondary">8 Core Entities</span>
+        <span class="badge badge-secondary">9 Database Tables</span>
     </div>
     <div class="card-body" style="padding: 0;">
         <table class="data-table">
@@ -430,6 +427,13 @@ require_once __DIR__ . '/includes/header.php';
                     <td><span class="badge badge-secondary">LoanID</span>, <span class="badge badge-secondary">AccountID</span></td>
                     <td>Installment repayments against sanctioned bank loans.</td>
                     <td style="text-align: right;"><a href="tables.php?t=PAYMENT" class="btn btn-secondary" style="font-size: 12px; padding: 3px 10px;">Browse Records</a></td>
+                </tr>
+                <tr>
+                    <td><code>ACCOUNT_AUDIT_LOG</code></td>
+                    <td><span class="badge badge-primary">LogID</span></td>
+                    <td><span class="badge badge-secondary">AccountID</span></td>
+                    <td>Automatic trigger-populated audit trail of all account balance updates.</td>
+                    <td style="text-align: right;"><a href="tables.php?t=ACCOUNT_AUDIT_LOG" class="btn btn-secondary" style="font-size: 12px; padding: 3px 10px;">Browse Records</a></td>
                 </tr>
             </tbody>
         </table>

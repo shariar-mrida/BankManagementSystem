@@ -46,6 +46,7 @@ $isConnected = isDBConnected();
         <nav>
             <ul class="nav-links">
                 <li><a href="index.php" class="nav-link <?php echo ($currentPage == 'index.php') ? 'active' : ''; ?>">Dashboard</a></li>
+                <li><a href="queries.php" class="nav-link <?php echo ($currentPage == 'queries.php') ? 'active' : ''; ?>">All 15 SQL Questions</a></li>
                 <li><a href="tables.php" class="nav-link <?php echo ($currentPage == 'tables.php' && empty($currentTable)) ? 'active' : ''; ?>">All Tables</a></li>
                 <li><a href="tables.php?t=CUSTOMER" class="nav-link <?php echo ($currentTable == 'CUSTOMER') ? 'active' : ''; ?>">Customers</a></li>
                 <li><a href="tables.php?t=ACCOUNT" class="nav-link <?php echo ($currentTable == 'ACCOUNT') ? 'active' : ''; ?>">Accounts</a></li>

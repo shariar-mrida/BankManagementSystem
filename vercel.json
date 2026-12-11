@@ -26,6 +26,10 @@
       "dest": "/tables.php"
     },
     {
+      "src": "/queries",
+      "dest": "/queries.php"
+    },
+    {
       "src": "/(.*)",
       "dest": "/$1"
     }
