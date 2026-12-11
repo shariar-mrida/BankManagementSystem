@@ -38,39 +38,37 @@ if ($pdo) {
         $trfCount = (int)$pdo->query("SELECT COUNT(*) FROM TRANSFER")->fetchColumn();
         $stats['transactions'] = $depCount + $wthCount + $trfCount;
 
-        // QUERY 9 from PDF: Outstanding loans and overdue payments
+        // QUERY 9: Outstanding loans and overdue payments (Lab 04 + Lab 06 function)
         $q9_sql = "
             SELECT l.LoanID, c.CustomerID, c.FirstName, c.LastName, l.LoanAmount,
-             COALESCE(SUM(p.Amount),0) AS TotalPaid,
-             GREATEST(l.LoanAmount-COALESCE(SUM(p.Amount),0),0) AS OutstandingAmount,
+             COALESCE(SUM(p.Amount), 0) AS TotalPaid,
+             l.LoanAmount - COALESCE(SUM(p.Amount), 0) AS OutstandingAmount,
              l.DueDate,
-             CASE WHEN l.DueDate < CURDATE()
-             AND l.LoanAmount-COALESCE(SUM(p.Amount),0) > 0
-             THEN 'Overdue' ELSE 'Not overdue' END AS PaymentStatus
+             fn_LoanDueStatus(l.DueDate, l.LoanAmount - COALESCE(SUM(p.Amount), 0)) AS PaymentStatus
             FROM LOAN l
-            JOIN CUSTOMER c ON c.CustomerID=l.CustomerID
-            LEFT JOIN PAYMENT p ON p.LoanID=l.LoanID
-            WHERE l.LoanStatus IN ('Active','Defaulted')
+            JOIN CUSTOMER c ON c.CustomerID = l.CustomerID
+            LEFT JOIN PAYMENT p ON p.LoanID = l.LoanID
+            WHERE l.LoanStatus IN ('Active', 'Defaulted')
             GROUP BY l.LoanID, c.CustomerID, c.FirstName, c.LastName, l.LoanAmount, l.DueDate
-            HAVING OutstandingAmount > 0
+            HAVING l.LoanAmount - COALESCE(SUM(p.Amount), 0) > 0
             ORDER BY l.DueDate;
         ";
         $loanOverdueList = $pdo->query($q9_sql)->fetchAll(PDO::FETCH_ASSOC);
 
-        // QUERY 8 from PDF: Customers with unusually frequent or high-value transactions (AML alert)
+        // QUERY 8: Customers with unusually frequent or high-value transactions (AML alert)
         $q8_sql = "
             SELECT c.CustomerID, c.FirstName, c.LastName,
              COUNT(*) AS OutgoingTransactionCount,
              SUM(t.Amount) AS TotalOutgoing
             FROM CUSTOMER c
-            JOIN ACCOUNT a ON a.CustomerID=c.CustomerID
+            JOIN ACCOUNT a ON a.CustomerID = c.CustomerID
             JOIN (
              SELECT AccountID, Amount, WithdrawalDate AS TxnDate FROM WITHDRAWAL
              UNION ALL
              SELECT FromAccountID, Amount, TransferDate
-             FROM TRANSFER WHERE Status='Completed'
-            ) t ON t.AccountID=a.AccountID
-            WHERE t.TxnDate >= '2026-10-01' AND t.TxnDate < '2026-11-01'
+             FROM TRANSFER WHERE Status = 'Completed'
+            ) AS t ON t.AccountID = a.AccountID
+            WHERE t.TxnDate BETWEEN '2026-10-01 00:00:00' AND '2026-10-31 23:59:59'
             GROUP BY c.CustomerID, c.FirstName, c.LastName
             HAVING COUNT(*) >= 5 OR SUM(t.Amount) >= 50000
             ORDER BY TotalOutgoing DESC;

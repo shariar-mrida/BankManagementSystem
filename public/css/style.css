@@ -204,6 +204,12 @@ body {
     color: #2e7d32;
 }
 
+.alert-danger {
+    background-color: #ffebee;
+    border-color: #ffcdd2;
+    color: #c62828;
+}
+
 /* Dashboard Cards */
 .stats-grid {
     display: grid;

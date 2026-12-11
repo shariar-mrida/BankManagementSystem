@@ -199,19 +199,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['demo_action']) && $pd
         // Teller tests
         try {
             $tellerPdo = new PDO($dsn, 'bank_teller', 'TellerPass2026!', $opts);
-            // Successful test: Teller makes a deposit
+            // Successful test: Teller makes a deposit using INSERT + UPDATE in a transaction (Lab 07)
             try {
-                $stmt = $tellerPdo->prepare("CALL sp_MakeDeposit(1, 1, 100.00, 'Cash')");
-                $stmt->execute();
-                $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-                $stmt->closeCursor();
+                $tellerPdo->beginTransaction();
+                $tellerPdo->exec("INSERT INTO DEPOSIT (AccountID, BranchID, Amount, DepositDate, PaymentMethod) VALUES (1, 1, 100.00, NOW(), 'Cash')");
+                $tellerPdo->exec("UPDATE ACCOUNT SET Balance = Balance + 100.00 WHERE AccountID = 1");
+                $tellerPdo->commit();
+                $rows = $tellerPdo->query("SELECT AccountID, AccountNumber, Balance, Status FROM ACCOUNT WHERE AccountID = 1")->fetchAll(PDO::FETCH_ASSOC);
                 $actionResults[] = [
                     'type' => 'success',
-                    'title' => 'Successful Test 1 (bank_teller): Make a Deposit via sp_MakeDeposit',
+                    'title' => 'Successful Test 1 (bank_teller): Make a Deposit (INSERT DEPOSIT + UPDATE ACCOUNT)',
                     'detail' => 'SUCCEEDED — bank_teller deposited BDT 100.00 into Account #1.',
                     'after' => $rows,
                 ];
             } catch (PDOException $e) {
+                if ($tellerPdo->inTransaction()) $tellerPdo->rollBack();
                 $actionResults[] = ['type' => 'danger', 'title' => 'Successful Test 1 (bank_teller): Deposit', 'detail' => $e->getMessage()];
             }
 
@@ -272,8 +274,12 @@ $questions = [
         'explanation' => 'A 1-to-Many relationship is modeled via the foreign key ACCOUNT.CustomerID referencing CUSTOMER.CustomerID. One customer can hold multiple accounts (Savings, Checking, Fixed Deposit) across branches, while each account belongs to exactly one customer.',
         'queries' => [
             [
-                'label' => 'Customers & Their Multiple Accounts',
-                'sql' => "SELECT c.CustomerID, CONCAT(c.FirstName, ' ', c.LastName) AS CustomerName,\n       COUNT(a.AccountID) AS TotalAccounts,\n       GROUP_CONCAT(CONCAT(a.AccountNumber, ' (', a.AccountType, ')') SEPARATOR ', ') AS AccountsHeld,\n       COALESCE(SUM(a.Balance), 0.00) AS CombinedBalance\nFROM CUSTOMER c\nLEFT JOIN ACCOUNT a ON c.CustomerID = a.CustomerID\nGROUP BY c.CustomerID, c.FirstName, c.LastName\nORDER BY TotalAccounts DESC, CombinedBalance DESC;",
+                'label' => 'Q1a — Customers & Total Accounts Held (LEFT JOIN + GROUP BY)',
+                'sql' => "SELECT c.CustomerID, CONCAT(c.FirstName, ' ', c.LastName) AS CustomerName,\n       COUNT(a.AccountID) AS TotalAccounts,\n       COALESCE(SUM(a.Balance), 0.00) AS CombinedBalance\nFROM CUSTOMER c\nLEFT JOIN ACCOUNT a ON c.CustomerID = a.CustomerID\nGROUP BY c.CustomerID, c.FirstName, c.LastName\nORDER BY TotalAccounts DESC, CombinedBalance DESC;",
+            ],
+            [
+                'label' => 'Q1b — Individual Accounts Belonging to Each Customer (JOIN)',
+                'sql' => "SELECT c.CustomerID, CONCAT(c.FirstName, ' ', c.LastName) AS CustomerName,\n       a.AccountNumber, a.AccountType, a.Balance, a.Status\nFROM CUSTOMER c\nJOIN ACCOUNT a ON c.CustomerID = a.CustomerID\nORDER BY c.CustomerID, a.AccountID;",
             ],
         ],
     ],
@@ -300,7 +306,7 @@ $questions = [
                 'sql' => "SELECT t.TransferID, t.FromAccountID, t.ToAccountID, t.Amount, t.TransferDate, t.Status\nFROM TRANSFER t\nORDER BY t.TransferDate DESC;",
             ],
         ],
-        'extra_sql' => "START TRANSACTION;\nUPDATE ACCOUNT SET Balance = Balance - 500.00 WHERE AccountID = 1 AND Status = 'Active' AND Balance >= 500.00;\nUPDATE ACCOUNT SET Balance = Balance + 500.00 WHERE AccountID = 3 AND Status = 'Active';\nINSERT INTO TRANSFER (FromAccountID, ToAccountID, Amount, TransferDate, Status)\nVALUES (1, 3, 500.00, NOW(), 'Completed');\nCOMMIT;",
+        'extra_sql' => "START TRANSACTION;\nSELECT AccountID, Balance FROM ACCOUNT WHERE AccountID IN (1, 3) FOR UPDATE;\nUPDATE ACCOUNT SET Balance = Balance - 500.00 WHERE AccountID = 1 AND Status = 'Active' AND Balance >= 500.00;\nUPDATE ACCOUNT SET Balance = Balance + 500.00 WHERE AccountID = 3 AND Status = 'Active';\nINSERT INTO TRANSFER (FromAccountID, ToAccountID, Amount, TransferDate, Status)\nVALUES (1, 3, 500.00, NOW(), 'Completed');\nCOMMIT;",
         'buttons' => [
             ['action' => 'q3_commit_transfer', 'label' => 'Run Live Transfer (BDT 500: AC #1 -> AC #3)', 'class' => 'btn-primary'],
         ],
@@ -309,7 +315,7 @@ $questions = [
         'part' => 'Part 1',
         'short' => 'Transfer Failure',
         'title' => 'Q4. What happens if the transfer fails halfway?',
-        'explanation' => 'Because InnoDB enforces ACID atomicity, any error after debiting the sender triggers a ROLLBACK (and sp_PerformFundTransfer includes a DECLARE EXIT HANDLER FOR SQLEXCEPTION that executes ROLLBACK). No partial debit can persist.',
+        'explanation' => 'Because InnoDB enforces ACID atomicity, any error after debiting the sender is undone by running ROLLBACK (and sp_PerformFundTransfer checks conditions inside START TRANSACTION and runs ROLLBACK + SIGNAL if anything is invalid). No partial debit can persist.',
         'queries' => [
             [
                 'label' => 'Current Balances of Test Accounts (#1 and #5)',
@@ -328,10 +334,11 @@ $questions = [
         'explanation' => 'Invalid transactions are blocked at multiple layers: CHECK constraints (Amount > 0, Balance >= 0, FromAccountID <> ToAccountID, DueDate > StartDate), Foreign Keys, Stored Procedure validation (sp_MakeDeposit / sp_PerformFundTransfer), and the trg_PreventNegativeBalance trigger.',
         'queries' => [
             [
-                'label' => 'Active Integrity Constraints in group4_banking',
-                'sql' => "SELECT TABLE_NAME, CONSTRAINT_NAME, CONSTRAINT_TYPE\nFROM information_schema.TABLE_CONSTRAINTS\nWHERE TABLE_SCHEMA = 'group4_banking'\n  AND CONSTRAINT_TYPE IN ('CHECK', 'FOREIGN KEY', 'UNIQUE', 'PRIMARY KEY')\nORDER BY TABLE_NAME, CONSTRAINT_TYPE;",
+                'label' => 'Protected Accounts (Enforced by CHECK, FOREIGN KEY & Trigger)',
+                'sql' => "SELECT AccountID, AccountNumber, AccountType, Balance, Status\nFROM ACCOUNT\nORDER BY AccountID;",
             ],
         ],
+        'extra_sql' => "-- Invalid Transaction Tests (all rejected by MySQL constraints / trigger):\n-- 1) Negative deposit amount -> violates CHECK (chk_deposit_amount)\nINSERT INTO DEPOSIT (AccountID, BranchID, Amount, PaymentMethod) VALUES (1, 1, -500.00, 'Cash');\n\n-- 2) Self-transfer -> violates CHECK (chk_transfer_distinct_accounts)\nINSERT INTO TRANSFER (FromAccountID, ToAccountID, Amount, Status) VALUES (1, 1, 1000.00, 'Completed');\n\n-- 3) Unknown account -> violates FOREIGN KEY (Error 1452)\nINSERT INTO DEPOSIT (AccountID, BranchID, Amount, PaymentMethod) VALUES (999, 1, 1000.00, 'Cash');\n\n-- 4) Overdraw account -> rejected by trg_PreventNegativeBalance (Error 1644)\nUPDATE ACCOUNT SET Balance = Balance - 999999.00 WHERE AccountID = 5;",
     ],
     6 => [
         'part' => 'Part 1',
@@ -382,7 +389,7 @@ $questions = [
         'queries' => [
             [
                 'label' => 'Flagged Customers (October 2026)',
-                'sql' => "SELECT c.CustomerID, CONCAT(c.FirstName, ' ', c.LastName) AS CustomerName,\n       COUNT(*) AS OutgoingTransactionCount,\n       SUM(t.Amount) AS TotalOutgoing\nFROM CUSTOMER c\nJOIN ACCOUNT a ON a.CustomerID = c.CustomerID\nJOIN (\n    SELECT AccountID, Amount, WithdrawalDate AS TxnDate FROM WITHDRAWAL\n    UNION ALL\n    SELECT FromAccountID, Amount, TransferDate FROM TRANSFER WHERE Status = 'Completed'\n) t ON t.AccountID = a.AccountID\nWHERE t.TxnDate >= '2026-10-01' AND t.TxnDate < '2026-11-01'\nGROUP BY c.CustomerID, c.FirstName, c.LastName\nHAVING COUNT(*) >= 5 OR SUM(t.Amount) >= 50000\nORDER BY TotalOutgoing DESC;",
+                'sql' => "SELECT c.CustomerID, CONCAT(c.FirstName, ' ', c.LastName) AS CustomerName,\n       COUNT(*) AS OutgoingTransactionCount,\n       SUM(t.Amount) AS TotalOutgoing\nFROM CUSTOMER c\nJOIN ACCOUNT a ON a.CustomerID = c.CustomerID\nJOIN (\n    SELECT AccountID, Amount, WithdrawalDate AS TxnDate FROM WITHDRAWAL\n    UNION ALL\n    SELECT FromAccountID, Amount, TransferDate FROM TRANSFER WHERE Status = 'Completed'\n) AS t ON t.AccountID = a.AccountID\nWHERE t.TxnDate BETWEEN '2026-10-01 00:00:00' AND '2026-10-31 23:59:59'\nGROUP BY c.CustomerID, c.FirstName, c.LastName\nHAVING COUNT(*) >= 5 OR SUM(t.Amount) >= 50000\nORDER BY TotalOutgoing DESC;",
             ],
         ],
     ],
@@ -390,11 +397,15 @@ $questions = [
         'part' => 'Part 1',
         'short' => 'Outstanding Loans',
         'title' => 'Q9. How will you identify customers with outstanding loans and overdue payments?',
-        'explanation' => 'Joins LOAN, CUSTOMER, and PAYMENT to compute total repaid vs. principal, filters loans with remaining balance > 0, and marks any loan whose DueDate is earlier than CURDATE() as Overdue.',
+        'explanation' => 'Joins LOAN, CUSTOMER, and PAYMENT to compute total repaid vs. principal, filters loans with remaining balance > 0 using HAVING, and uses fn_LoanDueStatus (and DueDate < NOW()) to identify overdue loans.',
         'queries' => [
             [
-                'label' => 'Outstanding Loans & Overdue Status',
-                'sql' => "SELECT l.LoanID, c.CustomerID, CONCAT(c.FirstName, ' ', c.LastName) AS BorrowerName,\n       l.LoanType, l.LoanAmount,\n       COALESCE(SUM(p.Amount), 0.00) AS TotalPaid,\n       GREATEST(l.LoanAmount - COALESCE(SUM(p.Amount), 0.00), 0.00) AS OutstandingAmount,\n       l.DueDate,\n       CASE WHEN l.DueDate < CURDATE() AND (l.LoanAmount - COALESCE(SUM(p.Amount), 0.00)) > 0\n            THEN 'Overdue' ELSE 'Not Overdue' END AS PaymentStatus\nFROM LOAN l\nJOIN CUSTOMER c ON c.CustomerID = l.CustomerID\nLEFT JOIN PAYMENT p ON p.LoanID = l.LoanID\nWHERE l.LoanStatus IN ('Active', 'Defaulted')\nGROUP BY l.LoanID, c.CustomerID, c.FirstName, c.LastName, l.LoanType, l.LoanAmount, l.DueDate\nHAVING OutstandingAmount > 0\nORDER BY l.DueDate;",
+                'label' => 'Q9a — All Outstanding Loans & Due Status',
+                'sql' => "SELECT l.LoanID, c.CustomerID, CONCAT(c.FirstName, ' ', c.LastName) AS BorrowerName,\n       l.LoanType, l.LoanAmount,\n       COALESCE(SUM(p.Amount), 0.00) AS TotalPaid,\n       l.LoanAmount - COALESCE(SUM(p.Amount), 0.00) AS OutstandingAmount,\n       l.DueDate,\n       fn_LoanDueStatus(l.DueDate, l.LoanAmount - COALESCE(SUM(p.Amount), 0.00)) AS PaymentStatus\nFROM LOAN l\nJOIN CUSTOMER c ON c.CustomerID = l.CustomerID\nLEFT JOIN PAYMENT p ON p.LoanID = l.LoanID\nWHERE l.LoanStatus IN ('Active', 'Defaulted')\nGROUP BY l.LoanID, c.CustomerID, c.FirstName, c.LastName, l.LoanType, l.LoanAmount, l.DueDate\nHAVING l.LoanAmount - COALESCE(SUM(p.Amount), 0.00) > 0\nORDER BY l.DueDate;",
+            ],
+            [
+                'label' => 'Q9b — Overdue Loans Only (DueDate < NOW())',
+                'sql' => "SELECT l.LoanID, c.CustomerID, CONCAT(c.FirstName, ' ', c.LastName) AS BorrowerName,\n       l.LoanType, l.LoanAmount,\n       COALESCE(SUM(p.Amount), 0.00) AS TotalPaid,\n       l.LoanAmount - COALESCE(SUM(p.Amount), 0.00) AS OutstandingAmount,\n       l.DueDate\nFROM LOAN l\nJOIN CUSTOMER c ON c.CustomerID = l.CustomerID\nLEFT JOIN PAYMENT p ON p.LoanID = l.LoanID\nWHERE l.LoanStatus IN ('Active', 'Defaulted')\n  AND l.DueDate < NOW()\nGROUP BY l.LoanID, c.CustomerID, c.FirstName, c.LastName, l.LoanType, l.LoanAmount, l.DueDate\nHAVING l.LoanAmount - COALESCE(SUM(p.Amount), 0.00) > 0\nORDER BY l.DueDate;",
             ],
         ],
     ],
@@ -402,11 +413,11 @@ $questions = [
         'part' => 'Part 1',
         'short' => 'Monthly Statement',
         'title' => 'Q10. How will you generate a monthly account statement showing deposits, withdrawals, transfers, and closing balance?',
-        'explanation' => 'Computes per-account monthly totals for October 2026 across DEPOSIT, WITHDRAWAL, inbound TRANSFER, and outbound TRANSFER alongside the account closing balance.',
+        'explanation' => 'Computes per-account monthly totals for October 2026 across DEPOSIT, WITHDRAWAL, inbound TRANSFER, and outbound TRANSFER alongside the account closing balance using correlated subqueries and BETWEEN.',
         'queries' => [
             [
                 'label' => 'Monthly Account Statement — October 2026',
-                'sql' => "SELECT a.AccountID, a.AccountNumber,\n       CONCAT(c.FirstName, ' ', c.LastName) AS AccountHolder,\n       '2026-10' AS StatementMonth,\n       COALESCE((SELECT SUM(d.Amount) FROM DEPOSIT d WHERE d.AccountID = a.AccountID AND d.DepositDate >= '2026-10-01' AND d.DepositDate < '2026-11-01'), 0.00) AS MonthlyDeposits,\n       COALESCE((SELECT SUM(w.Amount) FROM WITHDRAWAL w WHERE w.AccountID = a.AccountID AND w.WithdrawalDate >= '2026-10-01' AND w.WithdrawalDate < '2026-11-01'), 0.00) AS MonthlyWithdrawals,\n       COALESCE((SELECT SUM(t.Amount) FROM TRANSFER t WHERE t.ToAccountID = a.AccountID AND t.Status = 'Completed' AND t.TransferDate >= '2026-10-01' AND t.TransferDate < '2026-11-01'), 0.00) AS TransfersReceived,\n       COALESCE((SELECT SUM(t.Amount) FROM TRANSFER t WHERE t.FromAccountID = a.AccountID AND t.Status = 'Completed' AND t.TransferDate >= '2026-10-01' AND t.TransferDate < '2026-11-01'), 0.00) AS TransfersSent,\n       a.Balance AS ClosingBalance\nFROM ACCOUNT a\nJOIN CUSTOMER c ON c.CustomerID = a.CustomerID\nORDER BY a.AccountID;",
+                'sql' => "SELECT a.AccountID, a.AccountNumber,\n       CONCAT(c.FirstName, ' ', c.LastName) AS AccountHolder,\n       '2026-10' AS StatementMonth,\n       COALESCE((SELECT SUM(d.Amount) FROM DEPOSIT d WHERE d.AccountID = a.AccountID AND d.DepositDate BETWEEN '2026-10-01 00:00:00' AND '2026-10-31 23:59:59'), 0.00) AS MonthlyDeposits,\n       COALESCE((SELECT SUM(w.Amount) FROM WITHDRAWAL w WHERE w.AccountID = a.AccountID AND w.WithdrawalDate BETWEEN '2026-10-01 00:00:00' AND '2026-10-31 23:59:59'), 0.00) AS MonthlyWithdrawals,\n       COALESCE((SELECT SUM(t.Amount) FROM TRANSFER t WHERE t.ToAccountID = a.AccountID AND t.Status = 'Completed' AND t.TransferDate BETWEEN '2026-10-01 00:00:00' AND '2026-10-31 23:59:59'), 0.00) AS TransfersReceived,\n       COALESCE((SELECT SUM(t.Amount) FROM TRANSFER t WHERE t.FromAccountID = a.AccountID AND t.Status = 'Completed' AND t.TransferDate BETWEEN '2026-10-01 00:00:00' AND '2026-10-31 23:59:59'), 0.00) AS TransfersSent,\n       a.Balance AS ClosingBalance\nFROM ACCOUNT a\nJOIN CUSTOMER c ON c.CustomerID = a.CustomerID\nORDER BY a.AccountID;",
             ],
         ],
     ],
@@ -459,19 +470,19 @@ $questions = [
         'part' => 'Part 2',
         'short' => 'Function (Withdrawals)',
         'title' => 'Q13. Function — Monthly Withdrawal Total & Unusual Flagging (fn_MonthlyWithdrawalTotal)',
-        'explanation' => 'fn_MonthlyWithdrawalTotal(AccountID, Year, Month) returns total withdrawals from WITHDRAWAL only (never counting DEPOSIT), returning 0.00 if no withdrawals occurred. Accounts with >= BDT 25,000.00 withdrawn in a single month are flagged as UNUSUAL (based on retail monthly cash-out risk thresholds).',
+        'explanation' => 'fn_MonthlyWithdrawalTotal(AccountID, Month) returns total withdrawals from WITHDRAWAL only (never counting DEPOSIT), returning 0.00 if no withdrawals occurred. Accounts with >= BDT 25,000.00 withdrawn in a single month are flagged as UNUSUAL by fn_WithdrawalStatus (based on retail monthly cash-out risk thresholds).',
         'queries' => [
             [
-                'label' => 'All Accounts Flagged for Unusual Withdrawals (October 2026)',
-                'sql' => "SELECT a.AccountID, a.AccountNumber, CONCAT(c.FirstName, ' ', c.LastName) AS CustomerName,\n       fn_MonthlyWithdrawalTotal(a.AccountID, 2026, 10) AS Oct2026Withdrawn,\n       CASE WHEN fn_MonthlyWithdrawalTotal(a.AccountID, 2026, 10) >= 25000.00 THEN 'UNUSUAL' ELSE 'NORMAL' END AS WithdrawalFlag\nFROM ACCOUNT a\nJOIN CUSTOMER c ON c.CustomerID = a.CustomerID\nORDER BY Oct2026Withdrawn DESC;",
+                'label' => 'All Accounts Flagged for Unusual Withdrawals (October / Month 10)',
+                'sql' => "SELECT a.AccountID, a.AccountNumber, CONCAT(c.FirstName, ' ', c.LastName) AS CustomerName,\n       fn_MonthlyWithdrawalTotal(a.AccountID, 10) AS OctWithdrawn,\n       fn_WithdrawalStatus(fn_MonthlyWithdrawalTotal(a.AccountID, 10)) AS WithdrawalFlag\nFROM ACCOUNT a\nJOIN CUSTOMER c ON c.CustomerID = a.CustomerID\nORDER BY OctWithdrawn DESC;",
             ],
             [
-                'label' => 'Successful Test — Account #2 in Oct 2026 (25,000 + 28,000 = 53,000.00)',
-                'sql' => "SELECT 2 AS AccountID, fn_MonthlyWithdrawalTotal(2, 2026, 10) AS FunctionResult,\n       (SELECT COALESCE(SUM(Amount), 0.00) FROM WITHDRAWAL WHERE AccountID = 2 AND YEAR(WithdrawalDate)=2026 AND MONTH(WithdrawalDate)=10) AS ManualSumCheck;",
+                'label' => 'Successful Test — Account #2 in Month 10 (25,000 + 28,000 = 53,000.00)',
+                'sql' => "SELECT 2 AS AccountID, fn_MonthlyWithdrawalTotal(2, 10) AS FunctionResult,\n       (SELECT COALESCE(SUM(Amount), 0.00) FROM WITHDRAWAL WHERE AccountID = 2 AND MONTH(WithdrawalDate) = 10) AS ManualSumCheck;",
             ],
             [
-                'label' => 'Failed/Edge Test — Account #4 in Oct 2026 (Has BDT 100,000 Deposit, 0 Withdrawals -> Returns 0.00)',
-                'sql' => "SELECT 4 AS AccountID,\n       fn_MonthlyWithdrawalTotal(4, 2026, 10) AS MonthlyWithdrawn_MustBeZero,\n       (SELECT COALESCE(SUM(Amount), 0.00) FROM DEPOSIT WHERE AccountID = 4 AND YEAR(DepositDate)=2026 AND MONTH(DepositDate)=10) AS Oct2026Deposits_Excluded;",
+                'label' => 'Failed/Edge Test — Account #4 in Month 10 (Has BDT 100,000 Deposit, 0 Withdrawals -> Returns 0.00)',
+                'sql' => "SELECT 4 AS AccountID,\n       fn_MonthlyWithdrawalTotal(4, 10) AS MonthlyWithdrawn_MustBeZero,\n       (SELECT COALESCE(SUM(Amount), 0.00) FROM DEPOSIT WHERE AccountID = 4 AND MONTH(DepositDate) = 10) AS OctDeposits_Excluded;",
             ],
         ],
     ],
@@ -482,8 +493,8 @@ $questions = [
         'explanation' => 'trg_PreventNegativeBalance fires BEFORE UPDATE ON ACCOUNT. If NEW.Balance < 0.00, it raises SQLSTATE "45000" and blocks the update so the account balance remains unchanged.',
         'queries' => [
             [
-                'label' => 'Installed Trigger Definition (ACCOUNT Table)',
-                'sql' => "SELECT TRIGGER_NAME, EVENT_MANIPULATION, ACTION_TIMING, EVENT_OBJECT_TABLE\nFROM information_schema.TRIGGERS\nWHERE TRIGGER_SCHEMA = 'group4_banking' AND EVENT_OBJECT_TABLE = 'ACCOUNT';",
+                'label' => 'Installed Triggers (SHOW TRIGGERS)',
+                'sql' => "SHOW TRIGGERS;",
             ],
             [
                 'label' => 'Test Account #5 Current Balance',
@@ -500,7 +511,7 @@ $questions = [
         'part' => 'Part 2',
         'short' => 'GRANT & Privileges',
         'title' => 'Q15. GRANT — Bank Teller & Loan Officer Privileges',
-        'explanation' => 'Two MySQL users enforce separation of duties: bank_teller can view customers/accounts and make deposits (via sp_MakeDeposit) but CANNOT read LOAN data; loan_officer can read/manage LOAN and PAYMENT records but CANNOT delete transactions.',
+        'explanation' => 'Two MySQL users enforce separation of duties: bank_teller can view customers/accounts and make deposits (INSERT on DEPOSIT + UPDATE on ACCOUNT) but CANNOT read LOAN data; loan_officer can read/manage LOAN and PAYMENT records but CANNOT delete transactions.',
         'queries' => [
             [
                 'label' => 'SHOW GRANTS FOR bank_teller@localhost',
@@ -511,7 +522,7 @@ $questions = [
                 'sql' => "SHOW GRANTS FOR 'loan_officer'@'localhost';",
             ],
         ],
-        'extra_sql' => "-- Successful Tests:\n-- (As bank_teller)  CALL group4_banking.sp_MakeDeposit(1, 1, 100.00, 'Cash');\n-- (As loan_officer) SELECT * FROM group4_banking.LOAN LIMIT 3;\n\n-- Failed Tests (Both Denied with ERROR 1142):\n-- (As bank_teller)  SELECT * FROM group4_banking.LOAN;\n-- (As loan_officer) DELETE FROM group4_banking.DEPOSIT WHERE DepositID = 1;",
+        'extra_sql' => "-- Successful Tests:\n-- (As bank_teller)  START TRANSACTION;\n--                   INSERT INTO group4_banking.DEPOSIT (AccountID, BranchID, Amount, DepositDate, PaymentMethod) VALUES (1, 1, 100.00, NOW(), 'Cash');\n--                   UPDATE group4_banking.ACCOUNT SET Balance = Balance + 100.00 WHERE AccountID = 1;\n--                   COMMIT;\n-- (As loan_officer) SELECT * FROM group4_banking.LOAN LIMIT 3;\n\n-- Failed Tests (Both Denied with Error 1142):\n-- (As bank_teller)  SELECT * FROM group4_banking.LOAN;\n-- (As loan_officer) DELETE FROM group4_banking.DEPOSIT WHERE DepositID = 1;",
         'buttons' => [
             ['action' => 'q15_run_grant_tests', 'label' => 'Run Live Role Tests (Teller & Loan Officer)', 'class' => 'btn-primary'],
         ],
